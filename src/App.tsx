@@ -6,15 +6,20 @@ import {
   PAGE_SIZE_LABELS,
   type Layout,
   type PageSizeKey,
+  type Sizing,
 } from './lib/tile';
 import './App.css';
 
 const PAGE_COUNT_OPTIONS = [1, 2, 4, 6, 8, 9, 12, 16];
+type SizingMode = 'pages' | 'width' | 'height';
 
 export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [sizingMode, setSizingMode] = useState<SizingMode>('pages');
   const [pageCount, setPageCount] = useState(8);
+  const [targetWidthIn, setTargetWidthIn] = useState(24);
+  const [targetHeightIn, setTargetHeightIn] = useState(24);
   const [pageSize, setPageSize] = useState<PageSizeKey>('letter');
   const [marginIn, setMarginIn] = useState(0.25);
   const [busy, setBusy] = useState(false);
@@ -55,15 +60,23 @@ export default function App() {
     };
   }, [file]);
 
+  const sizing = useMemo<Sizing>(() => {
+    if (sizingMode === 'width') return { kind: 'width', inches: targetWidthIn };
+    if (sizingMode === 'height') return { kind: 'height', inches: targetHeightIn };
+    return { kind: 'pages', pageCount };
+  }, [sizingMode, pageCount, targetWidthIn, targetHeightIn]);
+
   const layout = useMemo<Layout | null>(() => {
     if (!image) return null;
     try {
-      return computeLayout(image.width, image.height, pageCount, pageSize, marginIn);
+      const l = computeLayout(image.width, image.height, sizing, pageSize, marginIn);
+      setError(null);
+      return l;
     } catch (e) {
       setError((e as Error).message);
       return null;
     }
-  }, [image, pageCount, pageSize, marginIn]);
+  }, [image, sizing, pageSize, marginIn]);
 
   const handleGenerate = async () => {
     if (!image || !layout || !file) return;
@@ -85,11 +98,12 @@ export default function App() {
   };
 
   const handleDownload = () => {
-    if (!pdfUrl || !file) return;
+    if (!pdfUrl || !file || !layout) return;
     const base = file.name.replace(/\.[^.]+$/, '');
+    const totalPages = layout.grid.cols * layout.grid.rows;
     const a = document.createElement('a');
     a.href = pdfUrl;
-    a.download = `${base} (${pageCount} pages).pdf`;
+    a.download = `${base} (${totalPages} pages).pdf`;
     a.click();
   };
 
@@ -138,15 +152,49 @@ export default function App() {
 
         <div className="row">
           <label>
-            Pages
-            <select value={pageCount} onChange={(e) => setPageCount(parseInt(e.target.value, 10))}>
-              {PAGE_COUNT_OPTIONS.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
+            Sizing mode
+            <select value={sizingMode} onChange={(e) => setSizingMode(e.target.value as SizingMode)}>
+              <option value="pages">By page count</option>
+              <option value="width">By printed width</option>
+              <option value="height">By printed height</option>
             </select>
           </label>
+          {sizingMode === 'pages' && (
+            <label>
+              Pages
+              <select value={pageCount} onChange={(e) => setPageCount(parseInt(e.target.value, 10))}>
+                {PAGE_COUNT_OPTIONS.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {sizingMode === 'width' && (
+            <label>
+              Width (in)
+              <input
+                type="number"
+                min="0.5"
+                step="0.5"
+                value={targetWidthIn}
+                onChange={(e) => setTargetWidthIn(parseFloat(e.target.value) || 0)}
+              />
+            </label>
+          )}
+          {sizingMode === 'height' && (
+            <label>
+              Height (in)
+              <input
+                type="number"
+                min="0.5"
+                step="0.5"
+                value={targetHeightIn}
+                onChange={(e) => setTargetHeightIn(parseFloat(e.target.value) || 0)}
+              />
+            </label>
+          )}
           <label>
             Page size
             <select value={pageSize} onChange={(e) => setPageSize(e.target.value as PageSizeKey)}>
@@ -189,7 +237,8 @@ export default function App() {
           <Preview image={image} layout={layout} />
           <div className="info">
             <div>
-              <strong>Layout:</strong> {layout.grid.cols} × {layout.grid.rows} {layout.grid.orient}
+              <strong>Pages:</strong> {layout.grid.cols * layout.grid.rows} ({layout.grid.cols} ×{' '}
+              {layout.grid.rows} {layout.grid.orient})
             </div>
             <div>
               <strong>Printed size:</strong> {(layout.grid.printedW / 72).toFixed(2)}″ ×{' '}

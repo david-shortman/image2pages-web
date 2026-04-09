@@ -70,10 +70,61 @@ export function bestGrid(
   return best!;
 }
 
+export type Sizing =
+  | { kind: 'pages'; pageCount: number }
+  | { kind: 'width'; inches: number }
+  | { kind: 'height'; inches: number };
+
+export const MAX_PAGES = 400;
+
+/**
+ * Given a target printed dimension, find the smallest grid (and orientation)
+ * that can accommodate the printed image at exactly that scale.
+ */
+export function gridFromTargetSize(
+  sizing: { kind: 'width' | 'height'; inches: number },
+  imgW: number,
+  imgH: number,
+  printW: number,
+  printH: number,
+): Grid {
+  if (!Number.isFinite(sizing.inches) || sizing.inches <= 0) {
+    throw new Error(`Target ${sizing.kind} must be greater than 0`);
+  }
+  const targetPts = sizing.inches * 72;
+  const scale = sizing.kind === 'width' ? targetPts / imgW : targetPts / imgH;
+  const printedW = imgW * scale;
+  const printedH = imgH * scale;
+
+  let best: Grid | null = null;
+  for (const orient of ['portrait', 'landscape'] as const) {
+    const pw = orient === 'portrait' ? printW : printH;
+    const ph = orient === 'portrait' ? printH : printW;
+    const cols = Math.max(1, Math.ceil(printedW / pw - 1e-9));
+    const rows = Math.max(1, Math.ceil(printedH / ph - 1e-9));
+    const total = cols * rows;
+    const wasted = cols * pw - printedW + (rows * ph - printedH);
+    if (
+      !best ||
+      total < best.cols * best.rows ||
+      (total === best.cols * best.rows &&
+        wasted < best.cols * best.pw - best.printedW + (best.rows * best.ph - best.printedH))
+    ) {
+      best = { cols, rows, orient, pw, ph, scale, printedW, printedH };
+    }
+  }
+  if (best!.cols * best!.rows > MAX_PAGES) {
+    throw new Error(
+      `That would require ${best!.cols * best!.rows} pages (max ${MAX_PAGES}). Try a smaller target size or a larger page size.`,
+    );
+  }
+  return best!;
+}
+
 export function computeLayout(
   imgW: number,
   imgH: number,
-  pageCount: number,
+  sizing: Sizing,
   pageSize: PageSizeKey,
   marginIn: number,
 ): Layout {
@@ -83,7 +134,11 @@ export function computeLayout(
   const printH = PAGE_H - 2 * marginPts;
   if (printW <= 0 || printH <= 0) throw new Error('Margin too large for page');
 
-  const grid = bestGrid(pageCount, imgW, imgH, printW, printH);
+  const grid =
+    sizing.kind === 'pages'
+      ? bestGrid(sizing.pageCount, imgW, imgH, printW, printH)
+      : gridFromTargetSize(sizing, imgW, imgH, printW, printH);
+
   const pageW = grid.orient === 'portrait' ? PAGE_W : PAGE_H;
   const pageH = grid.orient === 'portrait' ? PAGE_H : PAGE_W;
   const totalW = grid.cols * grid.pw;
